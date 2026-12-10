@@ -47,8 +47,8 @@ const FLASHBACK_SONG_SRC =
   '/assets/aistudio/Ishq_Naina_tere_full_Cover_song.._Rb.10-Mysterious_3d79b623.mp3';
 const FLASHBACK_SONG_START_SEC = 55;
 const CREDITS_SONG_SRC =
-  '/assets/aistudio/Abhi_Na_Jao_Chhodkar___World_Music_Day_Concert_24___Sourendro-Soumyojit_e2ebbcf9.mp3';
-const CREDITS_SONG_START_SEC = 200; // 3:20
+  '/assets/aistudio/credits_abhi_na_jao_chhodkar.mp3';
+const CREDITS_SONG_START_SEC = 0;
 const FLASHBACK_DURATION_SEC = 30;
 const FLASHBACK_FRAME_SEC = 0.16; // 160ms per photo (strictly under 0.2s)
 

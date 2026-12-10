@@ -1,6 +1,6 @@
-import { RefObject, useEffect, useRef } from 'react';
+import { RefObject, SyntheticEvent, useEffect, useRef, useState } from 'react';
 import { MemoryPhoto } from '../data/photos';
-import { bakeRotatedCanvas, startOrderedPhotoQueue } from '../utils/canvasPhoto';
+import { RotatedImg, preloadRotatedUrl } from './RotatedImg';
 
 interface MovieCreditsProps {
   active: boolean;
@@ -11,39 +11,13 @@ interface MovieCreditsProps {
   onDone: () => void;
 }
 
-type CachedBitmap = HTMLCanvasElement | HTMLImageElement;
-
-function drawFittedFrame(
-  ctx: CanvasRenderingContext2D,
-  frame: CachedBitmap,
-  cw: number,
-  ch: number,
-  alpha: number
-) {
-  const sw = frame instanceof HTMLCanvasElement ? frame.width : frame.naturalWidth;
-  const sh = frame instanceof HTMLCanvasElement ? frame.height : frame.naturalHeight;
-  if (!sw || !sh) return;
-
-  const scaleContain = Math.min(cw / sw, ch / sh);
-  const scaleCover = Math.max(cw / sw, ch / sh);
-  const useCover = scaleCover / scaleContain <= 1.42;
-  const scale = useCover ? scaleCover : scaleContain;
-
-  const dw = sw * scale;
-  const dh = sh * scale;
-  const dx = (cw - dw) * 0.38;
-  const dy = useCover ? (ch - dh) * 0.35 : (ch - dh) * 0.5;
-
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.drawImage(frame, dx, dy, dw, dh);
-  ctx.restore();
-}
-
-const DEFAULT_CREDITS_SONG_REMAINING_SEC = 144.6;
-const CROSSFADE_SEC = 0.36;
+const DEFAULT_CREDITS_SONG_REMAINING_SEC = 127.5;
 const END_PAUSE_SEC = 1.6;
-const MAX_BAKED_CACHE = 14;
+
+interface SlotState {
+  slots: [number, number];
+  activeSlot: 0 | 1;
+}
 
 export function MovieCredits({
   active,
@@ -53,116 +27,62 @@ export function MovieCredits({
   songStartSec,
   onDone,
 }: MovieCreditsProps) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const paneRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const rollPaneRef = useRef<HTMLDivElement | null>(null);
-  const imgsRef = useRef<(HTMLImageElement | null)[]>([]);
-  const loadedIndicesRef = useRef<number[]>([]);
-  const bakedCacheRef = useRef<Map<number, CachedBitmap>>(new Map());
-  const disposeLoaderRef = useRef<(() => void) | null>(null);
-  const preloadStartedRef = useRef(false);
+  const prefetchedRef = useRef<Set<string>>(new Set());
   const onDoneRef = useRef(onDone);
+
+  const [slotState, setSlotState] = useState<SlotState>({
+    slots: [0, photos.length > 1 ? 1 : 0],
+    activeSlot: 0,
+  });
+  const [fitModes, setFitModes] = useState<Record<number, 'cover' | 'contain'>>({});
 
   onDoneRef.current = onDone;
 
-  // Reset and clean up only when photos list changes or component unmounts
+  // Prefetch a sliding window of upcoming photos (plus rotated blob URLs) without flooding network
   useEffect(() => {
-    preloadStartedRef.current = false;
-    imgsRef.current = new Array(photos.length).fill(null);
-    loadedIndicesRef.current = [];
-    for (const bmp of bakedCacheRef.current.values()) {
-      if (bmp instanceof HTMLCanvasElement) {
-        bmp.width = 0;
-        bmp.height = 0;
+    if ((!active && !preload) || photos.length === 0) return;
+
+    const currentIdx = slotState.slots[slotState.activeSlot];
+    const start = active ? currentIdx : 0;
+    const ahead = active ? 5 : 6;
+
+    for (let offset = 0; offset < ahead; offset++) {
+      const photo = photos[(start + offset) % photos.length];
+      if (!photo) continue;
+      const key = `${photo.rotateDeg ?? 0}:${photo.src}`;
+      if (prefetchedRef.current.has(key)) continue;
+      prefetchedRef.current.add(key);
+
+      if (photo.rotateDeg) {
+        void preloadRotatedUrl(photo.src, photo.rotateDeg);
+      } else {
+        const img = new Image();
+        img.src = photo.src;
       }
     }
-    bakedCacheRef.current.clear();
+  }, [active, preload, photos, slotState]);
 
-    return () => {
-      disposeLoaderRef.current?.();
-      disposeLoaderRef.current = null;
-      for (const bmp of bakedCacheRef.current.values()) {
-        if (bmp instanceof HTMLCanvasElement) {
-          bmp.width = 0;
-          bmp.height = 0;
-        }
-      }
-      bakedCacheRef.current.clear();
-    };
-  }, [photos]);
-
-  // Start ordered preloading once profile or credits opens; never cancel when preload -> active
+  // Reset slots cleanly whenever credits open or close
   useEffect(() => {
-    if ((!active && !preload) || preloadStartedRef.current) return;
-    preloadStartedRef.current = true;
+    if (!active) {
+      setSlotState({
+        slots: [0, photos.length > 1 ? 1 : 0],
+        activeSlot: 0,
+      });
+      return;
+    }
 
-    disposeLoaderRef.current = startOrderedPhotoQueue(
-      photos,
-      (idx, img) => {
-        imgsRef.current[idx] = img;
-        loadedIndicesRef.current.push(idx);
-      },
-      5
-    );
-  }, [active, preload, photos]);
-
-  useEffect(() => {
-    if (!active) return;
-
-    const canvas = canvasRef.current;
     const track = trackRef.current;
     const rollPane = rollPaneRef.current;
-    if (!canvas || !track || !rollPane) return;
-
-    const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) return;
+    if (!track || !rollPane) return;
 
     let rafId = 0;
     let completed = false;
+    let lastPhotoIdx = 0;
     const startedAt = performance.now();
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    const maxSide = Math.min(
-      1280,
-      Math.max(840, Math.round(Math.max(window.innerWidth * 0.7, window.innerHeight) * dpr))
-    );
-
-    const getBakedFrame = (targetIdx: number): { frame: CachedBitmap; actualIdx: number } | null => {
-      let actualIdx = targetIdx;
-      let img = imgsRef.current[actualIdx];
-      if (!img) {
-        const loaded = loadedIndicesRef.current;
-        if (loaded.length === 0) return null;
-        actualIdx = loaded[targetIdx % loaded.length];
-        img = imgsRef.current[actualIdx];
-        if (!img) return null;
-      }
-
-      const cached = bakedCacheRef.current.get(actualIdx);
-      if (cached) {
-        // Refresh LRU order
-        bakedCacheRef.current.delete(actualIdx);
-        bakedCacheRef.current.set(actualIdx, cached);
-        return { frame: cached, actualIdx };
-      }
-
-      const baked = bakeRotatedCanvas(img, maxSide, photos[actualIdx]?.rotateDeg);
-      bakedCacheRef.current.set(actualIdx, baked);
-
-      if (bakedCacheRef.current.size > MAX_BAKED_CACHE) {
-        const oldestKey = bakedCacheRef.current.keys().next().value;
-        if (oldestKey !== undefined) {
-          const oldestVal = bakedCacheRef.current.get(oldestKey);
-          if (oldestVal instanceof HTMLCanvasElement) {
-            oldestVal.width = 0;
-            oldestVal.height = 0;
-          }
-          bakedCacheRef.current.delete(oldestKey);
-        }
-      }
-
-      return { frame: baked, actualIdx };
-    };
 
     const getTotalSongRemainingSec = () => {
       const audio = audioRef.current;
@@ -172,20 +92,9 @@ export function MovieCredits({
       return DEFAULT_CREDITS_SONG_REMAINING_SEC;
     };
 
-    const syncCanvasSize = () => {
-      const rect = canvas.getBoundingClientRect();
-      const targetW = Math.max(1, Math.round(rect.width * dpr));
-      const targetH = Math.max(1, Math.round(rect.height * dpr));
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
-      }
-    };
-
     const tick = (now: number) => {
       if (completed) return;
 
-      // Monotonic clock keeps scroll and crossfades buttery smooth even if audio buffers
       const elapsedSec = (now - startedAt) / 1000;
       const totalSongRemainingSec = getTotalSongRemainingSec();
       const totalRollDurationSec = Math.max(90, totalSongRemainingSec - END_PAUSE_SEC);
@@ -199,37 +108,18 @@ export function MovieCredits({
       const yOffset = paneH - scrollProgress * (paneH + trackH);
       track.style.transform = `translate3d(0, ${yOffset.toFixed(2)}px, 0)`;
 
-      // Draw left-pane memory photo with smooth crossfade
-      syncCanvasSize();
-      const cw = canvas.width;
-      const ch = canvas.height;
-      ctx.fillStyle = '#070605';
-      ctx.fillRect(0, 0, cw, ch);
-
-      const totalSteps = photos.length;
-      if (totalSteps > 0) {
-        const exactStep = Math.min(totalSteps - 0.001, Math.max(0, elapsedSec / photoHoldSec));
-        const curIdx = Math.floor(exactStep) % totalSteps;
-        const stepTime = elapsedSec - curIdx * photoHoldSec;
-        const prevIdx = (curIdx - 1 + totalSteps) % totalSteps;
-
-        const curPicked = getBakedFrame(curIdx);
-        const prevPicked = getBakedFrame(prevIdx);
-
-        if (
-          curIdx > 0 &&
-          stepTime < CROSSFADE_SEC &&
-          prevPicked &&
-          curPicked &&
-          prevPicked.actualIdx !== curPicked.actualIdx
-        ) {
-          const t = stepTime / CROSSFADE_SEC;
-          drawFittedFrame(ctx, prevPicked.frame, cw, ch, 1 - t);
-          drawFittedFrame(ctx, curPicked.frame, cw, ch, t);
-        } else if (curPicked) {
-          drawFittedFrame(ctx, curPicked.frame, cw, ch, 1);
-        } else if (prevPicked) {
-          drawFittedFrame(ctx, prevPicked.frame, cw, ch, 1);
+      // Advance left-pane photo index on step boundaries
+      if (photos.length > 0) {
+        const exactStep = Math.min(photos.length - 0.001, Math.max(0, elapsedSec / photoHoldSec));
+        const nextIdx = Math.floor(exactStep) % photos.length;
+        if (nextIdx !== lastPhotoIdx) {
+          lastPhotoIdx = nextIdx;
+          setSlotState((prev) => {
+            const nextSlot: 0 | 1 = prev.activeSlot === 0 ? 1 : 0;
+            const nextSlots: [number, number] = [...prev.slots] as [number, number];
+            nextSlots[nextSlot] = nextIdx;
+            return { slots: nextSlots, activeSlot: nextSlot };
+          });
         }
       }
 
@@ -255,14 +145,51 @@ export function MovieCredits({
     };
   }, [active, audioRef, photos, songStartSec]);
 
+  const handlePhotoLoad = (photoIdx: number, e: SyntheticEvent<HTMLImageElement>) => {
+    const img = e.currentTarget;
+    const nw = img.naturalWidth;
+    const nh = img.naturalHeight;
+    const pane = paneRef.current;
+    if (!nw || !nh || !pane) return;
+
+    const pw = pane.clientWidth || window.innerWidth * 0.62;
+    const ph = pane.clientHeight || window.innerHeight;
+    const imgRatio = nw / nh;
+    const paneRatio = pw / ph;
+    const ratioDiff = Math.max(imgRatio / paneRatio, paneRatio / imgRatio);
+    const mode: 'cover' | 'contain' = ratioDiff <= 1.45 ? 'cover' : 'contain';
+
+    setFitModes((prev) => (prev[photoIdx] === mode ? prev : { ...prev, [photoIdx]: mode }));
+  };
+
   return (
     <section
       className={`screen credits-screen${active ? ' on' : ''}`}
       id="credits"
       aria-label="End credits"
     >
-      <div className="credits-photo-pane" aria-hidden="true">
-        <canvas ref={canvasRef} className="credits-canvas" />
+      <div ref={paneRef} className="credits-photo-pane" aria-hidden="true">
+        {active &&
+          photos.length > 0 &&
+          ([0, 1] as const).map((slotNum) => {
+            const photoIdx = slotState.slots[slotNum];
+            const photo = photos[photoIdx];
+            if (!photo) return null;
+            const isActiveSlot = slotState.activeSlot === slotNum;
+            const fitMode = fitModes[photoIdx] ?? 'cover';
+
+            return (
+              <RotatedImg
+                key={`credit-slot-${slotNum}`}
+                src={photo.src}
+                alt={photo.alt}
+                rotateDeg={photo.rotateDeg}
+                className={`credits-photo-img credits-photo-${fitMode}${isActiveSlot ? ' is-visible' : ''}`}
+                referrerPolicy="no-referrer"
+                onLoad={(e) => handlePhotoLoad(photoIdx, e)}
+              />
+            );
+          })}
         <div className="credits-fade-mask" />
       </div>
 

@@ -1,9 +1,13 @@
 import { ImgHTMLAttributes, useEffect, useState } from 'react';
 
 const rotatedCache = new Map<string, Promise<string>>();
+const resolvedUrlCache = new Map<string, string>();
 
-function getRotatedUrl(src: string, rotateDeg: 90 | -90): Promise<string> {
+export function preloadRotatedUrl(src: string, rotateDeg: 90 | -90): Promise<string> {
   const key = `${rotateDeg}:${src}`;
+  const syncHit = resolvedUrlCache.get(key);
+  if (syncHit) return Promise.resolve(syncHit);
+
   const existing = rotatedCache.get(key);
   if (existing) return existing;
 
@@ -13,6 +17,11 @@ function getRotatedUrl(src: string, rotateDeg: 90 | -90): Promise<string> {
     img.src = src;
 
     let settled = false;
+    const finishUrl = (url: string) => {
+      resolvedUrlCache.set(key, url);
+      resolve(url);
+    };
+
     const process = () => {
       if (settled) return;
       settled = true;
@@ -20,7 +29,7 @@ function getRotatedUrl(src: string, rotateDeg: 90 | -90): Promise<string> {
       const nw = img.naturalWidth || img.width;
       const nh = img.naturalHeight || img.height;
       if (!nw || !nh) {
-        resolve(src);
+        finishUrl(src);
         return;
       }
 
@@ -34,7 +43,7 @@ function getRotatedUrl(src: string, rotateDeg: 90 | -90): Promise<string> {
       canvas.height = w;
       const ctx = canvas.getContext('2d', { alpha: false });
       if (!ctx) {
-        resolve(src);
+        finishUrl(src);
         return;
       }
 
@@ -45,9 +54,9 @@ function getRotatedUrl(src: string, rotateDeg: 90 | -90): Promise<string> {
       canvas.toBlob(
         (blob) => {
           if (blob) {
-            resolve(URL.createObjectURL(blob));
+            finishUrl(URL.createObjectURL(blob));
           } else {
-            resolve(canvas.toDataURL('image/jpeg', 0.92));
+            finishUrl(canvas.toDataURL('image/jpeg', 0.92));
           }
         },
         'image/jpeg',
@@ -59,7 +68,7 @@ function getRotatedUrl(src: string, rotateDeg: 90 | -90): Promise<string> {
     img.onerror = () => {
       if (!settled) {
         settled = true;
-        resolve(src);
+        finishUrl(src);
       }
     };
     if (img.complete && img.naturalWidth > 0) {
@@ -77,16 +86,24 @@ interface RotatedImgProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, 'src
 }
 
 export function RotatedImg({ src, rotateDeg, alt, ...rest }: RotatedImgProps) {
-  const [resolvedSrc, setResolvedSrc] = useState(src);
+  const syncInitial = rotateDeg ? resolvedUrlCache.get(`${rotateDeg}:${src}`) ?? src : src;
+  const [resolvedSrc, setResolvedSrc] = useState(syncInitial);
 
   useEffect(() => {
     let active = true;
-    setResolvedSrc(src);
     if (!rotateDeg) {
+      setResolvedSrc(src);
       return;
     }
 
-    getRotatedUrl(src, rotateDeg).then((url) => {
+    const syncHit = resolvedUrlCache.get(`${rotateDeg}:${src}`);
+    if (syncHit) {
+      setResolvedSrc(syncHit);
+      return;
+    }
+
+    setResolvedSrc(src);
+    preloadRotatedUrl(src, rotateDeg).then((url) => {
       if (active) setResolvedSrc(url);
     });
 

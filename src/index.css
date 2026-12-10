@@ -742,16 +742,38 @@ h1 {
   background: #070605;
 }
 
-.credits-canvas {
+.credits-photo-img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: block;
+  opacity: 0;
+  z-index: 1;
+  transition: opacity 0.48s ease;
   filter: sepia(0.16) contrast(1.04) saturate(0.92);
+  will-change: opacity;
+}
+
+.credits-photo-img.is-visible {
+  opacity: 1;
+  z-index: 2;
+}
+
+.credits-photo-cover {
+  object-fit: cover;
+  object-position: center 35%;
+}
+
+.credits-photo-contain {
+  object-fit: contain;
+  object-position: 38% center;
 }
 
 .credits-fade-mask {
   position: absolute;
   inset: 0;
+  z-index: 3;
   pointer-events: none;
   background:
     linear-gradient(
@@ -778,6 +800,7 @@ h1 {
   top: 0;
   bottom: 0;
   width: 46%;
+  z-index: 4;
   overflow: hidden;
   padding: 0 clamp(18px, 4vw, 56px);
   -webkit-mask-image: linear-gradient(

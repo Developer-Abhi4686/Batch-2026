@@ -51,7 +51,6 @@ export function startOrderedPhotoQueue(
     if (disposed || idx >= photos.length) return;
     const photo = photos[idx];
     const img = new Image();
-    img.decoding = 'async';
 
     let settled = false;
     const finish = (ok: boolean) => {
@@ -70,12 +69,23 @@ export function startOrderedPhotoQueue(
       }
     };
 
-    img.onload = () => finish(true);
+    const handleLoad = () => {
+      if (typeof img.decode === 'function') {
+        img
+          .decode()
+          .catch(() => {})
+          .finally(() => finish(true));
+      } else {
+        finish(true);
+      }
+    };
+
+    img.onload = handleLoad;
     img.onerror = () => finish(false);
     img.src = photo.src;
 
     if (img.complete && img.naturalWidth > 0) {
-      finish(true);
+      handleLoad();
     }
   };
 
