@@ -67,8 +67,8 @@ export function RotatedImg({ src, rotateDeg, alt, ...rest }: RotatedImgProps) {
 
   useEffect(() => {
     let active = true;
+    setResolvedSrc(src);
     if (!rotateDeg) {
-      setResolvedSrc(src);
       return;
     }
 

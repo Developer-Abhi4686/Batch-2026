@@ -163,22 +163,24 @@ export function MovieCredits({ active, photos, onDone }: MovieCreditsProps) {
       ctx.fillRect(0, 0, cw, ch);
 
       const totalSteps = photos.length;
-      const exactStep = Math.min(totalSteps - 0.001, Math.max(0, elapsedSec / PHOTO_HOLD_SEC));
-      const curIdx = Math.floor(exactStep) % totalSteps;
-      const stepTime = elapsedSec - curIdx * PHOTO_HOLD_SEC;
-      const prevIdx = (curIdx - 1 + totalSteps) % totalSteps;
+      if (totalSteps > 0) {
+        const exactStep = Math.min(totalSteps - 0.001, Math.max(0, elapsedSec / PHOTO_HOLD_SEC));
+        const curIdx = Math.floor(exactStep) % totalSteps;
+        const stepTime = elapsedSec - curIdx * PHOTO_HOLD_SEC;
+        const prevIdx = (curIdx - 1 + totalSteps) % totalSteps;
 
-      const curFrame = cacheRef.current[curIdx];
-      const prevFrame = cacheRef.current[prevIdx];
+        const curFrame = cacheRef.current[curIdx];
+        const prevFrame = cacheRef.current[prevIdx];
 
-      if (curIdx > 0 && stepTime < CROSSFADE_SEC && prevFrame && curFrame) {
-        const t = stepTime / CROSSFADE_SEC;
-        drawFittedFrame(ctx, prevFrame, cw, ch, 1 - t);
-        drawFittedFrame(ctx, curFrame, cw, ch, t);
-      } else if (curFrame) {
-        drawFittedFrame(ctx, curFrame, cw, ch, 1);
-      } else if (prevFrame) {
-        drawFittedFrame(ctx, prevFrame, cw, ch, 1);
+        if (curIdx > 0 && stepTime < CROSSFADE_SEC && prevFrame && curFrame) {
+          const t = stepTime / CROSSFADE_SEC;
+          drawFittedFrame(ctx, prevFrame, cw, ch, 1 - t);
+          drawFittedFrame(ctx, curFrame, cw, ch, t);
+        } else if (curFrame) {
+          drawFittedFrame(ctx, curFrame, cw, ch, 1);
+        } else if (prevFrame) {
+          drawFittedFrame(ctx, prevFrame, cw, ch, 1);
+        }
       }
 
       if (elapsedSec >= totalRollDurationSec + END_PAUSE_SEC) {

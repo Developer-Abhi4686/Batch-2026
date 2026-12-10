@@ -590,15 +590,13 @@ export default function App() {
         className={lightbox ? 'on' : ''}
         onClick={() => setLightbox(null)}
       >
-        {lightbox ? (
+        {lightbox && (
           <RotatedImg
             src={lightbox.src}
             alt={lightbox.alt}
             rotateDeg={lightbox.rotateDeg}
             referrerPolicy="no-referrer"
           />
-        ) : (
-          <img alt="" />
         )}
       </div>
     </>
