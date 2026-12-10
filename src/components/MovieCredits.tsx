@@ -1,9 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { RefObject, useEffect, useRef } from 'react';
 import { MemoryPhoto } from '../data/photos';
 
 interface MovieCreditsProps {
   active: boolean;
+  preload?: boolean;
   photos: MemoryPhoto[];
+  audioRef: RefObject<HTMLAudioElement | null>;
+  songStartSec: number;
   onDone: () => void;
 }
 
@@ -66,28 +69,43 @@ function drawFittedFrame(
   ctx.restore();
 }
 
-const PHOTO_HOLD_SEC = 1.05;
-const CROSSFADE_SEC = 0.32;
-const END_PAUSE_SEC = 1.8;
+const DEFAULT_CREDITS_SONG_REMAINING_SEC = 144.6;
+const CROSSFADE_SEC = 0.36;
+const END_PAUSE_SEC = 1.6;
 
-export function MovieCredits({ active, photos, onDone }: MovieCreditsProps) {
+export function MovieCredits({
+  active,
+  preload = false,
+  photos,
+  audioRef,
+  songStartSec,
+  onDone,
+}: MovieCreditsProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const rollPaneRef = useRef<HTMLDivElement | null>(null);
   const cacheRef = useRef<(CachedBitmap | null)[]>([]);
+  const preloadStartedRef = useRef(false);
   const onDoneRef = useRef(onDone);
 
   onDoneRef.current = onDone;
 
-  // Preload and pre-bake all photos once into screen-sized offscreen canvases
   useEffect(() => {
+    preloadStartedRef.current = false;
+    cacheRef.current = new Array(photos.length).fill(null);
+  }, [photos]);
+
+  // Preload and pre-bake credit photos once a profile or credits opens (never on initial page load)
+  useEffect(() => {
+    if ((!active && !preload) || preloadStartedRef.current) return;
+    preloadStartedRef.current = true;
+
     let cancelled = false;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const maxSide = Math.min(
       1600,
       Math.max(960, Math.round(Math.max(window.innerWidth * 0.7, window.innerHeight) * dpr))
     );
-    cacheRef.current = new Array(photos.length).fill(null);
 
     photos.forEach((photo, idx) => {
       const img = new Image();
@@ -115,7 +133,7 @@ export function MovieCredits({ active, photos, onDone }: MovieCreditsProps) {
     return () => {
       cancelled = true;
     };
-  }, [photos]);
+  }, [active, preload, photos]);
 
   useEffect(() => {
     if (!active) return;
@@ -128,10 +146,18 @@ export function MovieCredits({ active, photos, onDone }: MovieCreditsProps) {
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
 
-    const totalRollDurationSec = Math.max(45, photos.length * PHOTO_HOLD_SEC);
     let rafId = 0;
     let completed = false;
     const startedAt = performance.now();
+    let maxAudioElapsed = 0;
+
+    const getTotalSongRemainingSec = () => {
+      const audio = audioRef.current;
+      if (audio && Number.isFinite(audio.duration) && audio.duration > songStartSec + 10) {
+        return audio.duration - songStartSec;
+      }
+      return DEFAULT_CREDITS_SONG_REMAINING_SEC;
+    };
 
     const syncCanvasSize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -146,9 +172,26 @@ export function MovieCredits({ active, photos, onDone }: MovieCreditsProps) {
 
     const tick = (now: number) => {
       if (completed) return;
-      const elapsedSec = (now - startedAt) / 1000;
+      const fallbackElapsed = (now - startedAt) / 1000;
+      const audio = audioRef.current;
 
-      // Scroll credits smoothly from below the viewport to completely above
+      if (audio && !audio.paused && audio.currentTime >= songStartSec) {
+        maxAudioElapsed = Math.max(maxAudioElapsed, audio.currentTime - songStartSec);
+      }
+
+      const elapsedSec =
+        audio && !audio.paused && audio.currentTime >= songStartSec
+          ? audio.currentTime - songStartSec
+          : maxAudioElapsed > 0 && audio?.ended
+            ? getTotalSongRemainingSec()
+            : Math.max(fallbackElapsed, maxAudioElapsed);
+
+      const totalSongRemainingSec = getTotalSongRemainingSec();
+      const totalRollDurationSec = Math.max(90, totalSongRemainingSec - END_PAUSE_SEC);
+      const photoHoldSec =
+        photos.length > 0 ? totalRollDurationSec / photos.length : 1.5;
+
+      // Scroll credits smoothly from below the viewport to completely above over the full song
       const paneH = rollPane.clientHeight || window.innerHeight;
       const trackH = track.scrollHeight || paneH * 2;
       const scrollProgress = Math.min(1, elapsedSec / totalRollDurationSec);
@@ -164,9 +207,9 @@ export function MovieCredits({ active, photos, onDone }: MovieCreditsProps) {
 
       const totalSteps = photos.length;
       if (totalSteps > 0) {
-        const exactStep = Math.min(totalSteps - 0.001, Math.max(0, elapsedSec / PHOTO_HOLD_SEC));
+        const exactStep = Math.min(totalSteps - 0.001, Math.max(0, elapsedSec / photoHoldSec));
         const curIdx = Math.floor(exactStep) % totalSteps;
-        const stepTime = elapsedSec - curIdx * PHOTO_HOLD_SEC;
+        const stepTime = elapsedSec - curIdx * photoHoldSec;
         const prevIdx = (curIdx - 1 + totalSteps) % totalSteps;
 
         const curFrame = cacheRef.current[curIdx];
@@ -183,7 +226,8 @@ export function MovieCredits({ active, photos, onDone }: MovieCreditsProps) {
         }
       }
 
-      if (elapsedSec >= totalRollDurationSec + END_PAUSE_SEC) {
+      const audioStillPlaying = Boolean(audio && !audio.paused && !audio.ended);
+      if (elapsedSec >= totalRollDurationSec + END_PAUSE_SEC && !audioStillPlaying) {
         completed = true;
         onDoneRef.current();
         return;
@@ -197,7 +241,7 @@ export function MovieCredits({ active, photos, onDone }: MovieCreditsProps) {
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [active, photos]);
+  }, [active, audioRef, photos, songStartSec]);
 
   return (
     <section

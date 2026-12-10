@@ -8,6 +8,7 @@ export interface FlashbackPhoto {
 
 interface FlashbackCanvasProps {
   active: boolean;
+  preload?: boolean;
   photos: FlashbackPhoto[];
   audioRef: RefObject<HTMLAudioElement | null>;
   songStartSec: number;
@@ -51,6 +52,7 @@ function bakeOffscreenFrame(
 
 export function FlashbackCanvas({
   active,
+  preload = false,
   photos,
   audioRef,
   songStartSec,
@@ -61,21 +63,29 @@ export function FlashbackCanvas({
 }: FlashbackCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const cacheRef = useRef<(CachedBitmap | null)[]>([]);
+  const preloadStartedRef = useRef(false);
   const onSecondChangeRef = useRef(onSecondChange);
   const onCompleteRef = useRef(onComplete);
 
   onSecondChangeRef.current = onSecondChange;
   onCompleteRef.current = onComplete;
 
-  // Preload and pre-bake all photos once into screen-sized offscreen canvases for zero-lag swaps
   useEffect(() => {
+    preloadStartedRef.current = false;
+    cacheRef.current = new Array(photos.length).fill(null);
+  }, [photos]);
+
+  // Preload and pre-bake photos once the intro starts (never on initial page load)
+  useEffect(() => {
+    if ((!active && !preload) || preloadStartedRef.current) return;
+    preloadStartedRef.current = true;
+
     let cancelled = false;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const maxSide = Math.min(
       1920,
       Math.max(1080, Math.round(Math.max(window.innerWidth, window.innerHeight) * dpr))
     );
-    cacheRef.current = new Array(photos.length).fill(null);
 
     photos.forEach((photo, idx) => {
       const img = new Image();
@@ -103,7 +113,7 @@ export function FlashbackCanvas({
     return () => {
       cancelled = true;
     };
-  }, [photos]);
+  }, [active, preload, photos]);
 
   useEffect(() => {
     if (!active) return;
@@ -137,8 +147,18 @@ export function FlashbackCanvas({
       const ch = canvas.height;
       if (idx === lastDrawnIdx && cw === lastDrawnW && ch === lastDrawnH) return;
 
-      const frame = cacheRef.current[idx];
-      if (!frame) return;
+      let frame = cacheRef.current[idx];
+      if (!frame) {
+        // Fallback to any already-decoded frame if user skipped right to flashback
+        for (let offset = 1; offset < photos.length; offset++) {
+          const candidate = cacheRef.current[(idx - offset + photos.length) % photos.length];
+          if (candidate) {
+            frame = candidate;
+            break;
+          }
+        }
+        if (!frame) return;
+      }
 
       const sw = frame instanceof HTMLCanvasElement ? frame.width : frame.naturalWidth;
       const sh = frame instanceof HTMLCanvasElement ? frame.height : frame.naturalHeight;
@@ -158,9 +178,11 @@ export function FlashbackCanvas({
       ctx.fillRect(0, 0, cw, ch);
       ctx.drawImage(frame, dx, dy, dw, dh);
 
-      lastDrawnIdx = idx;
-      lastDrawnW = cw;
-      lastDrawnH = ch;
+      if (frame === cacheRef.current[idx]) {
+        lastDrawnIdx = idx;
+        lastDrawnW = cw;
+        lastDrawnH = ch;
+      }
     };
 
     const tick = (now: number) => {

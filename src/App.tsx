@@ -421,7 +421,15 @@ export default function App() {
             }
             src={vid.src}
             playsInline
-            preload="auto"
+            preload={
+              screen === 'intro'
+                ? idx <= videoStep + 1 || videoStep === FLASHBACK_STEP
+                  ? 'auto'
+                  : 'metadata'
+                : idx === 0
+                  ? 'metadata'
+                  : 'none'
+            }
             onTimeUpdate={() => handleTimeUpdate(idx)}
             onEnded={() => {
               if (videoStepRef.current === idx) playVideoStep(idx + 1);
@@ -434,7 +442,7 @@ export default function App() {
         <audio
           ref={flashbackAudioRef}
           src={FLASHBACK_SONG_SRC}
-          preload="auto"
+          preload={screen === 'intro' ? 'auto' : 'none'}
           onLoadedMetadata={(e) => {
             const audio = e.currentTarget;
             if (audio.currentTime < FLASHBACK_SONG_START_SEC - 1) {
@@ -448,6 +456,7 @@ export default function App() {
 
         <FlashbackCanvas
           active={screen === 'intro' && videoStep === FLASHBACK_STEP}
+          preload={screen === 'intro'}
           photos={FLASHBACK_PHOTOS}
           audioRef={flashbackAudioRef}
           songStartSec={FLASHBACK_SONG_START_SEC}
@@ -484,6 +493,8 @@ export default function App() {
                   className={profile.imgPositionClass}
                   src={profile.avatar}
                   alt={profile.alt}
+                  loading="lazy"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                 />
               </div>
@@ -539,49 +550,66 @@ export default function App() {
         </div>
       </div>
 
-      <PrernaProfile
-        active={screen === 'prof'}
-        onOpenLightbox={(src, alt, rotateDeg) => setLightbox({ src, alt, rotateDeg })}
-        onNext={openCredits}
-      />
-      <PrakratiProfile
-        active={screen === 'prof2'}
-        onOpenLightbox={(src, alt, rotateDeg) => setLightbox({ src, alt, rotateDeg })}
-        onNext={openCredits}
-      />
-      <KalpProfile
-        active={screen === 'prof3'}
-        onOpenLightbox={(src, alt, rotateDeg) => setLightbox({ src, alt, rotateDeg })}
-        onNext={openCredits}
-      />
-      <YashitaProfile
-        active={screen === 'prof4'}
-        onOpenLightbox={(src, alt, rotateDeg) => setLightbox({ src, alt, rotateDeg })}
-        onNext={openCredits}
-      />
+      {screen === 'prof' && (
+        <PrernaProfile
+          active
+          onOpenLightbox={(src, alt, rotateDeg) => setLightbox({ src, alt, rotateDeg })}
+          onNext={openCredits}
+        />
+      )}
+      {screen === 'prof2' && (
+        <PrakratiProfile
+          active
+          onOpenLightbox={(src, alt, rotateDeg) => setLightbox({ src, alt, rotateDeg })}
+          onNext={openCredits}
+        />
+      )}
+      {screen === 'prof3' && (
+        <KalpProfile
+          active
+          onOpenLightbox={(src, alt, rotateDeg) => setLightbox({ src, alt, rotateDeg })}
+          onNext={openCredits}
+        />
+      )}
+      {screen === 'prof4' && (
+        <YashitaProfile
+          active
+          onOpenLightbox={(src, alt, rotateDeg) => setLightbox({ src, alt, rotateDeg })}
+          onNext={openCredits}
+        />
+      )}
 
       <audio
         ref={creditsAudioRef}
         src={CREDITS_SONG_SRC}
-        preload="auto"
+        preload={
+          screen === 'prof' ||
+          screen === 'prof2' ||
+          screen === 'prof3' ||
+          screen === 'prof4' ||
+          screen === 'credits'
+            ? 'auto'
+            : 'none'
+        }
         onLoadedMetadata={(e) => {
           const audio = e.currentTarget;
           if (audio.currentTime < CREDITS_SONG_START_SEC - 1) {
             audio.currentTime = CREDITS_SONG_START_SEC;
           }
         }}
-        onEnded={(e) => {
-          const audio = e.currentTarget;
-          if (screenRef.current === 'credits') {
-            audio.currentTime = CREDITS_SONG_START_SEC;
-            audio.play().catch(() => {});
-          }
-        }}
       />
 
       <MovieCredits
         active={screen === 'credits'}
+        preload={
+          screen === 'prof' ||
+          screen === 'prof2' ||
+          screen === 'prof3' ||
+          screen === 'prof4'
+        }
         photos={ALL_CREDIT_PHOTOS}
+        audioRef={creditsAudioRef}
+        songStartSec={CREDITS_SONG_START_SEC}
         onDone={closeCredits}
       />
 
