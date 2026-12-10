@@ -139,8 +139,11 @@ export default function App() {
         creditsAudio
           .play()
           .then(() => {
+            if (screenRef.current !== 'credits') {
+              creditsAudio.pause();
+              return;
+            }
             if (
-              screenRef.current === 'credits' &&
               creditsAudio.readyState >= 1 &&
               creditsAudio.currentTime < CREDITS_SONG_START_SEC - 1
             ) {
@@ -179,7 +182,13 @@ export default function App() {
           if (v.readyState >= 1) {
             v.currentTime = 0;
           }
-          v.play().catch(() => {});
+          v.play()
+            .then(() => {
+              if (introDoneRef.current || videoStepRef.current !== FLASHBACK_STEP) {
+                v.pause();
+              }
+            })
+            .catch(() => {});
         } catch {
           // ignore background video audio errors
         }
@@ -198,8 +207,11 @@ export default function App() {
         audio
           .play()
           .then(() => {
+            if (introDoneRef.current || videoStepRef.current !== FLASHBACK_STEP) {
+              audio.pause();
+              return;
+            }
             if (
-              videoStepRef.current === FLASHBACK_STEP &&
               audio.readyState >= 1 &&
               audio.currentTime < FLASHBACK_SONG_START_SEC - 1
             ) {
@@ -239,7 +251,20 @@ export default function App() {
         v.currentTime = 0;
       }
 
-      v.play().catch(() => {
+      v.play().catch((e: unknown) => {
+        const errName = (e as { name?: string })?.name;
+        if (errName === 'AbortError' || videoStepRef.current !== step || introDoneRef.current) {
+          return;
+        }
+        if (errName === 'NotAllowedError') {
+          v.muted = true;
+          v.play().catch(() => {
+            if (videoStepRef.current === step && !introDoneRef.current) {
+              playVideoStep(step + 1);
+            }
+          });
+          return;
+        }
         playVideoStep(step + 1);
       });
     },
@@ -294,7 +319,7 @@ export default function App() {
   };
 
   const handleTimeUpdate = (targetStep: number) => {
-    if (videoStep !== targetStep) return;
+    if (videoStepRef.current !== targetStep) return;
     const v = videoRefs.current[targetStep];
     if (!v) return;
     setTimecode(formatRecTime('REC', v.currentTime));

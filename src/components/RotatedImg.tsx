@@ -12,13 +12,22 @@ function getRotatedUrl(src: string, rotateDeg: 90 | -90): Promise<string> {
     img.decoding = 'async';
     img.src = src;
 
+    let settled = false;
     const process = () => {
-      const w = img.naturalWidth || img.width;
-      const h = img.naturalHeight || img.height;
-      if (!w || !h) {
+      if (settled) return;
+      settled = true;
+
+      const nw = img.naturalWidth || img.width;
+      const nh = img.naturalHeight || img.height;
+      if (!nw || !nh) {
         resolve(src);
         return;
       }
+
+      const maxSide = 1800;
+      const scale = Math.min(1, maxSide / Math.max(nw, nh));
+      const w = Math.max(1, Math.round(nw * scale));
+      const h = Math.max(1, Math.round(nh * scale));
 
       const canvas = document.createElement('canvas');
       canvas.width = h;
@@ -47,7 +56,12 @@ function getRotatedUrl(src: string, rotateDeg: 90 | -90): Promise<string> {
     };
 
     img.onload = process;
-    img.onerror = () => resolve(src);
+    img.onerror = () => {
+      if (!settled) {
+        settled = true;
+        resolve(src);
+      }
+    };
     if (img.complete && img.naturalWidth > 0) {
       process();
     }

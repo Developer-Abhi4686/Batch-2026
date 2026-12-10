@@ -1,5 +1,6 @@
 import { RefObject, useEffect, useRef } from 'react';
 import { MemoryPhoto } from '../data/photos';
+import { bakeRotatedCanvas, startOrderedPhotoQueue } from '../utils/canvasPhoto';
 
 interface MovieCreditsProps {
   active: boolean;
@@ -11,36 +12,6 @@ interface MovieCreditsProps {
 }
 
 type CachedBitmap = HTMLCanvasElement | HTMLImageElement;
-
-function bakeOffscreenFrame(
-  img: HTMLImageElement,
-  maxSide: number,
-  rotateDeg?: 90 | -90
-): CachedBitmap {
-  const nw = img.naturalWidth || img.width;
-  const nh = img.naturalHeight || img.height;
-  if (!nw || !nh) return img;
-
-  const scale = Math.min(1, maxSide / Math.max(nw, nh));
-  const w = Math.max(1, Math.round(nw * scale));
-  const h = Math.max(1, Math.round(nh * scale));
-
-  const off = document.createElement('canvas');
-  const rotated = rotateDeg === 90 || rotateDeg === -90;
-  off.width = rotated ? h : w;
-  off.height = rotated ? w : h;
-  const octx = off.getContext('2d', { alpha: false });
-  if (!octx) return img;
-
-  if (rotated) {
-    octx.translate(off.width / 2, off.height / 2);
-    octx.rotate((rotateDeg * Math.PI) / 180);
-    octx.drawImage(img, -w / 2, -h / 2, w, h);
-  } else {
-    octx.drawImage(img, 0, 0, w, h);
-  }
-  return off;
-}
 
 function drawFittedFrame(
   ctx: CanvasRenderingContext2D,
@@ -72,6 +43,7 @@ function drawFittedFrame(
 const DEFAULT_CREDITS_SONG_REMAINING_SEC = 144.6;
 const CROSSFADE_SEC = 0.36;
 const END_PAUSE_SEC = 1.6;
+const MAX_BAKED_CACHE = 14;
 
 export function MovieCredits({
   active,
@@ -84,55 +56,54 @@ export function MovieCredits({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const rollPaneRef = useRef<HTMLDivElement | null>(null);
-  const cacheRef = useRef<(CachedBitmap | null)[]>([]);
+  const imgsRef = useRef<(HTMLImageElement | null)[]>([]);
+  const loadedIndicesRef = useRef<number[]>([]);
+  const bakedCacheRef = useRef<Map<number, CachedBitmap>>(new Map());
+  const disposeLoaderRef = useRef<(() => void) | null>(null);
   const preloadStartedRef = useRef(false);
   const onDoneRef = useRef(onDone);
 
   onDoneRef.current = onDone;
 
+  // Reset and clean up only when photos list changes or component unmounts
   useEffect(() => {
     preloadStartedRef.current = false;
-    cacheRef.current = new Array(photos.length).fill(null);
+    imgsRef.current = new Array(photos.length).fill(null);
+    loadedIndicesRef.current = [];
+    for (const bmp of bakedCacheRef.current.values()) {
+      if (bmp instanceof HTMLCanvasElement) {
+        bmp.width = 0;
+        bmp.height = 0;
+      }
+    }
+    bakedCacheRef.current.clear();
+
+    return () => {
+      disposeLoaderRef.current?.();
+      disposeLoaderRef.current = null;
+      for (const bmp of bakedCacheRef.current.values()) {
+        if (bmp instanceof HTMLCanvasElement) {
+          bmp.width = 0;
+          bmp.height = 0;
+        }
+      }
+      bakedCacheRef.current.clear();
+    };
   }, [photos]);
 
-  // Preload and pre-bake credit photos once a profile or credits opens (never on initial page load)
+  // Start ordered preloading once profile or credits opens; never cancel when preload -> active
   useEffect(() => {
     if ((!active && !preload) || preloadStartedRef.current) return;
     preloadStartedRef.current = true;
 
-    let cancelled = false;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const maxSide = Math.min(
-      1600,
-      Math.max(960, Math.round(Math.max(window.innerWidth * 0.7, window.innerHeight) * dpr))
+    disposeLoaderRef.current = startOrderedPhotoQueue(
+      photos,
+      (idx, img) => {
+        imgsRef.current[idx] = img;
+        loadedIndicesRef.current.push(idx);
+      },
+      5
     );
-
-    photos.forEach((photo, idx) => {
-      const img = new Image();
-      img.decoding = 'async';
-      img.src = photo.src;
-
-      const store = () => {
-        if (!cancelled) {
-          cacheRef.current[idx] = bakeOffscreenFrame(img, maxSide, photo.rotateDeg);
-        }
-      };
-
-      if (typeof img.decode === 'function') {
-        img
-          .decode()
-          .then(store)
-          .catch(() => {
-            if (img.complete && img.naturalWidth > 0) store();
-          });
-      } else {
-        img.onload = store;
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
   }, [active, preload, photos]);
 
   useEffect(() => {
@@ -149,7 +120,49 @@ export function MovieCredits({
     let rafId = 0;
     let completed = false;
     const startedAt = performance.now();
-    let maxAudioElapsed = 0;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const maxSide = Math.min(
+      1280,
+      Math.max(840, Math.round(Math.max(window.innerWidth * 0.7, window.innerHeight) * dpr))
+    );
+
+    const getBakedFrame = (targetIdx: number): { frame: CachedBitmap; actualIdx: number } | null => {
+      let actualIdx = targetIdx;
+      let img = imgsRef.current[actualIdx];
+      if (!img) {
+        const loaded = loadedIndicesRef.current;
+        if (loaded.length === 0) return null;
+        actualIdx = loaded[targetIdx % loaded.length];
+        img = imgsRef.current[actualIdx];
+        if (!img) return null;
+      }
+
+      const cached = bakedCacheRef.current.get(actualIdx);
+      if (cached) {
+        // Refresh LRU order
+        bakedCacheRef.current.delete(actualIdx);
+        bakedCacheRef.current.set(actualIdx, cached);
+        return { frame: cached, actualIdx };
+      }
+
+      const baked = bakeRotatedCanvas(img, maxSide, photos[actualIdx]?.rotateDeg);
+      bakedCacheRef.current.set(actualIdx, baked);
+
+      if (bakedCacheRef.current.size > MAX_BAKED_CACHE) {
+        const oldestKey = bakedCacheRef.current.keys().next().value;
+        if (oldestKey !== undefined) {
+          const oldestVal = bakedCacheRef.current.get(oldestKey);
+          if (oldestVal instanceof HTMLCanvasElement) {
+            oldestVal.width = 0;
+            oldestVal.height = 0;
+          }
+          bakedCacheRef.current.delete(oldestKey);
+        }
+      }
+
+      return { frame: baked, actualIdx };
+    };
 
     const getTotalSongRemainingSec = () => {
       const audio = audioRef.current;
@@ -160,7 +173,6 @@ export function MovieCredits({
     };
 
     const syncCanvasSize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const rect = canvas.getBoundingClientRect();
       const targetW = Math.max(1, Math.round(rect.width * dpr));
       const targetH = Math.max(1, Math.round(rect.height * dpr));
@@ -172,20 +184,9 @@ export function MovieCredits({
 
     const tick = (now: number) => {
       if (completed) return;
-      const fallbackElapsed = (now - startedAt) / 1000;
-      const audio = audioRef.current;
 
-      if (audio && !audio.paused && audio.currentTime >= songStartSec) {
-        maxAudioElapsed = Math.max(maxAudioElapsed, audio.currentTime - songStartSec);
-      }
-
-      const elapsedSec =
-        audio && !audio.paused && audio.currentTime >= songStartSec
-          ? audio.currentTime - songStartSec
-          : maxAudioElapsed > 0 && audio?.ended
-            ? getTotalSongRemainingSec()
-            : Math.max(fallbackElapsed, maxAudioElapsed);
-
+      // Monotonic clock keeps scroll and crossfades buttery smooth even if audio buffers
+      const elapsedSec = (now - startedAt) / 1000;
       const totalSongRemainingSec = getTotalSongRemainingSec();
       const totalRollDurationSec = Math.max(90, totalSongRemainingSec - END_PAUSE_SEC);
       const photoHoldSec =
@@ -212,22 +213,33 @@ export function MovieCredits({
         const stepTime = elapsedSec - curIdx * photoHoldSec;
         const prevIdx = (curIdx - 1 + totalSteps) % totalSteps;
 
-        const curFrame = cacheRef.current[curIdx];
-        const prevFrame = cacheRef.current[prevIdx];
+        const curPicked = getBakedFrame(curIdx);
+        const prevPicked = getBakedFrame(prevIdx);
 
-        if (curIdx > 0 && stepTime < CROSSFADE_SEC && prevFrame && curFrame) {
+        if (
+          curIdx > 0 &&
+          stepTime < CROSSFADE_SEC &&
+          prevPicked &&
+          curPicked &&
+          prevPicked.actualIdx !== curPicked.actualIdx
+        ) {
           const t = stepTime / CROSSFADE_SEC;
-          drawFittedFrame(ctx, prevFrame, cw, ch, 1 - t);
-          drawFittedFrame(ctx, curFrame, cw, ch, t);
-        } else if (curFrame) {
-          drawFittedFrame(ctx, curFrame, cw, ch, 1);
-        } else if (prevFrame) {
-          drawFittedFrame(ctx, prevFrame, cw, ch, 1);
+          drawFittedFrame(ctx, prevPicked.frame, cw, ch, 1 - t);
+          drawFittedFrame(ctx, curPicked.frame, cw, ch, t);
+        } else if (curPicked) {
+          drawFittedFrame(ctx, curPicked.frame, cw, ch, 1);
+        } else if (prevPicked) {
+          drawFittedFrame(ctx, prevPicked.frame, cw, ch, 1);
         }
       }
 
+      const audio = audioRef.current;
       const audioStillPlaying = Boolean(audio && !audio.paused && !audio.ended);
-      if (elapsedSec >= totalRollDurationSec + END_PAUSE_SEC && !audioStillPlaying) {
+      const maxGraceElapsed = totalRollDurationSec + END_PAUSE_SEC + 18;
+      if (
+        (elapsedSec >= totalRollDurationSec + END_PAUSE_SEC && !audioStillPlaying) ||
+        elapsedSec >= maxGraceElapsed
+      ) {
         completed = true;
         onDoneRef.current();
         return;
