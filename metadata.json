@@ -1,0 +1,6 @@
+{
+  "name": "Until We Meet Again",
+  "description": "A keepsake farewell film, secret notes, and memory archive for departing seniors.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
