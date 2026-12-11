@@ -1,13 +1,15 @@
+export type PhotoRotateDeg = 90 | -90 | 180;
+
 export interface PhotoEntry {
   src: string;
   alt: string;
-  rotateDeg?: 90 | -90;
+  rotateDeg?: PhotoRotateDeg;
 }
 
 export function bakeRotatedCanvas(
   img: HTMLImageElement,
   maxSide: number,
-  rotateDeg?: 90 | -90
+  rotateDeg?: PhotoRotateDeg
 ): HTMLCanvasElement | HTMLImageElement {
   const nw = img.naturalWidth || img.width;
   const nh = img.naturalHeight || img.height;
@@ -18,9 +20,10 @@ export function bakeRotatedCanvas(
   const h = Math.max(1, Math.round(nh * scale));
 
   const off = document.createElement('canvas');
-  const rotated = rotateDeg === 90 || rotateDeg === -90;
-  off.width = rotated ? h : w;
-  off.height = rotated ? w : h;
+  const quarterTurn = rotateDeg === 90 || rotateDeg === -90;
+  const rotated = quarterTurn || rotateDeg === 180;
+  off.width = quarterTurn ? h : w;
+  off.height = quarterTurn ? w : h;
   const octx = off.getContext('2d', { alpha: false });
   if (!octx) return img;
 

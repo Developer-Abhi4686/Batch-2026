@@ -1,35 +1,66 @@
 import { ImgHTMLAttributes, useEffect, useState } from 'react';
 
+export interface ReadyPhotoInfo {
+  url: string;
+  width: number;
+  height: number;
+}
+
 const rotatedCache = new Map<string, Promise<string>>();
 const resolvedUrlCache = new Map<string, string>();
+const readyPhotoPromises = new Map<string, Promise<ReadyPhotoInfo | null>>();
+const readyPhotoSyncCache = new Map<string, ReadyPhotoInfo>();
 
-export function preloadRotatedUrl(src: string, rotateDeg: 90 | -90): Promise<string> {
-  const key = `${rotateDeg}:${src}`;
-  const syncHit = resolvedUrlCache.get(key);
+export function getReadyPhotoSync(
+  src: string,
+  rotateDeg?: 90 | -90 | 180
+): ReadyPhotoInfo | null {
+  return readyPhotoSyncCache.get(`${rotateDeg ?? 0}:${src}`) ?? null;
+}
+
+export function preloadReadyPhoto(
+  src: string,
+  rotateDeg?: 90 | -90 | 180
+): Promise<ReadyPhotoInfo | null> {
+  const key = `${rotateDeg ?? 0}:${src}`;
+  const syncHit = readyPhotoSyncCache.get(key);
   if (syncHit) return Promise.resolve(syncHit);
 
-  const existing = rotatedCache.get(key);
+  const existing = readyPhotoPromises.get(key);
   if (existing) return existing;
 
-  const promise = new Promise<string>((resolve) => {
+  const promise = new Promise<ReadyPhotoInfo | null>((resolve) => {
     const img = new Image();
     img.decoding = 'async';
-    img.src = src;
 
     let settled = false;
-    const finishUrl = (url: string) => {
-      resolvedUrlCache.set(key, url);
-      resolve(url);
-    };
-
-    const process = () => {
+    const done = (info: ReadyPhotoInfo | null) => {
       if (settled) return;
       settled = true;
+      if (info) {
+        readyPhotoSyncCache.set(key, info);
+        resolvedUrlCache.set(key, info.url);
+      }
+      resolve(info);
+    };
 
+    const handleLoaded = () => {
       const nw = img.naturalWidth || img.width;
       const nh = img.naturalHeight || img.height;
       if (!nw || !nh) {
-        finishUrl(src);
+        done(null);
+        return;
+      }
+
+      if (rotateDeg !== 90 && rotateDeg !== -90 && rotateDeg !== 180) {
+        if (typeof img.decode === 'function') {
+          img
+            .decode()
+            .catch(() => {})
+            .finally(() => done({ url: src, width: nw, height: nh }));
+        } else {
+          done({ url: src, width: nw, height: nh });
+        }
         return;
       }
 
@@ -39,11 +70,12 @@ export function preloadRotatedUrl(src: string, rotateDeg: 90 | -90): Promise<str
       const h = Math.max(1, Math.round(nh * scale));
 
       const canvas = document.createElement('canvas');
-      canvas.width = h;
-      canvas.height = w;
+      const quarterTurn = rotateDeg === 90 || rotateDeg === -90;
+      canvas.width = quarterTurn ? h : w;
+      canvas.height = quarterTurn ? w : h;
       const ctx = canvas.getContext('2d', { alpha: false });
       if (!ctx) {
-        finishUrl(src);
+        done({ url: src, width: nw, height: nh });
         return;
       }
 
@@ -51,12 +83,25 @@ export function preloadRotatedUrl(src: string, rotateDeg: 90 | -90): Promise<str
       ctx.rotate((rotateDeg * Math.PI) / 180);
       ctx.drawImage(img, -w / 2, -h / 2, w, h);
 
+      const finishRotatedUrl = (url: string) => {
+        const rotatedImg = new Image();
+        rotatedImg.src = url;
+        if (typeof rotatedImg.decode === 'function') {
+          rotatedImg
+            .decode()
+            .catch(() => {})
+            .finally(() => done({ url, width: canvas.width, height: canvas.height }));
+        } else {
+          done({ url, width: canvas.width, height: canvas.height });
+        }
+      };
+
       canvas.toBlob(
         (blob) => {
           if (blob) {
-            finishUrl(URL.createObjectURL(blob));
+            finishRotatedUrl(URL.createObjectURL(blob));
           } else {
-            finishUrl(canvas.toDataURL('image/jpeg', 0.92));
+            finishRotatedUrl(canvas.toDataURL('image/jpeg', 0.92));
           }
         },
         'image/jpeg',
@@ -64,25 +109,35 @@ export function preloadRotatedUrl(src: string, rotateDeg: 90 | -90): Promise<str
       );
     };
 
-    img.onload = process;
-    img.onerror = () => {
-      if (!settled) {
-        settled = true;
-        finishUrl(src);
-      }
-    };
+    img.onload = handleLoaded;
+    img.onerror = () => done(null);
+    img.src = src;
+
     if (img.complete && img.naturalWidth > 0) {
-      process();
+      handleLoaded();
     }
   });
 
+  readyPhotoPromises.set(key, promise);
+  return promise;
+}
+
+export function preloadRotatedUrl(src: string, rotateDeg: 90 | -90 | 180): Promise<string> {
+  const key = `${rotateDeg}:${src}`;
+  const syncHit = resolvedUrlCache.get(key);
+  if (syncHit) return Promise.resolve(syncHit);
+
+  const existing = rotatedCache.get(key);
+  if (existing) return existing;
+
+  const promise = preloadReadyPhoto(src, rotateDeg).then((info) => info?.url ?? src);
   rotatedCache.set(key, promise);
   return promise;
 }
 
 interface RotatedImgProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, 'src'> {
   src: string;
-  rotateDeg?: 90 | -90;
+  rotateDeg?: 90 | -90 | 180;
 }
 
 export function RotatedImg({ src, rotateDeg, alt, ...rest }: RotatedImgProps) {

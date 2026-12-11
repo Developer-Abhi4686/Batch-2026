@@ -6,6 +6,7 @@ import { MovieCredits } from './components/MovieCredits';
 import { PrakratiProfile } from './components/PrakratiProfile';
 import { PrernaProfile } from './components/PrernaProfile';
 import { RotatedImg } from './components/RotatedImg';
+import { SumitraProfile } from './components/SumitraProfile';
 import { YashitaProfile } from './components/YashitaProfile';
 import { ALL_CREDIT_PHOTOS, FLASHBACK_PHOTOS } from './data/photos';
 import {
@@ -49,8 +50,23 @@ const FLASHBACK_SONG_START_SEC = 55;
 const CREDITS_SONG_SRC =
   '/assets/aistudio/credits_abhi_na_jao_chhodkar.mp3';
 const CREDITS_SONG_START_SEC = 0;
+const AMBIENT_SONG_SRC =
+  '/assets/aistudio/Barsaat_-_Banjaare__Official_Video__e7e39e4f.mp3';
+const AMBIENT_SONG_VOLUME = 0.365;
 const FLASHBACK_DURATION_SEC = 30;
 const FLASHBACK_FRAME_SEC = 0.16; // 160ms per photo (strictly under 0.2s)
+
+function isAmbientScreen(s: ScreenId): boolean {
+  return (
+    s === 'start' ||
+    s === 'profiles' ||
+    s === 'prof' ||
+    s === 'prof2' ||
+    s === 'prof3' ||
+    s === 'prof4' ||
+    s === 'prof5'
+  );
+}
 
 function formatRecTime(prefix: string, totalSeconds: number) {
   const s = Math.max(0, Math.floor(totalSeconds));
@@ -69,19 +85,97 @@ export default function App() {
   const [lightbox, setLightbox] = useState<{
     src: string;
     alt: string;
-    rotateDeg?: 90 | -90;
+    rotateDeg?: 90 | -90 | 180;
   } | null>(null);
 
   const videoRefs = useRef<(HTMLVideoElement | null)[]>([]);
   const flashbackAudioRef = useRef<HTMLAudioElement | null>(null);
   const creditsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const bgAudioRef = useRef<HTMLAudioElement | null>(null);
+  const bgSavedTimeRef = useRef(0);
+  const bgUnlockedRef = useRef(false);
   const pwInputRef = useRef<HTMLInputElement | null>(null);
   const introDoneRef = useRef(false);
   const videoStepRef = useRef<number>(0);
   const screenRef = useRef<ScreenId>('start');
   screenRef.current = screen;
 
+  const hasOtherAudioPlaying = useCallback(() => {
+    const currentScreen = screenRef.current;
+    if (currentScreen === 'intro' || currentScreen === 'credits') {
+      return true;
+    }
+    for (const v of videoRefs.current) {
+      if (v && !v.paused && !v.ended) return true;
+    }
+    const fb = flashbackAudioRef.current;
+    if (fb && !fb.paused && !fb.ended) return true;
+    const cr = creditsAudioRef.current;
+    if (cr && !cr.paused && !cr.ended) return true;
+    return false;
+  }, []);
+
+  const pauseAmbientAudio = useCallback(() => {
+    const bg = bgAudioRef.current;
+    if (!bg) return;
+    try {
+      if (!bg.paused && !bg.muted) {
+        bgSavedTimeRef.current = bg.currentTime;
+      }
+      bg.pause();
+      if (bg.readyState >= 1 && Math.abs(bg.currentTime - bgSavedTimeRef.current) > 0.25) {
+        bg.currentTime = bgSavedTimeRef.current;
+      }
+    } catch {
+      // ignore ambient pause errors
+    }
+  }, []);
+
+  const syncAmbientAudio = useCallback(() => {
+    const bg = bgAudioRef.current;
+    if (!bg) return;
+
+    if (!isAmbientScreen(screenRef.current) || hasOtherAudioPlaying()) {
+      pauseAmbientAudio();
+      return;
+    }
+
+    try {
+      bg.loop = true;
+      bg.muted = false;
+      bg.volume = AMBIENT_SONG_VOLUME;
+
+      const saved = bgSavedTimeRef.current;
+      if (bg.readyState >= 1 && Math.abs(bg.currentTime - saved) > 0.25) {
+        bg.currentTime = saved;
+      }
+
+      if (bg.paused) {
+        bg.play()
+          .then(() => {
+            bgUnlockedRef.current = true;
+            if (!isAmbientScreen(screenRef.current) || hasOtherAudioPlaying()) {
+              pauseAmbientAudio();
+              return;
+            }
+            bg.muted = false;
+            bg.volume = AMBIENT_SONG_VOLUME;
+            const target = bgSavedTimeRef.current;
+            if (bg.readyState >= 1 && Math.abs(bg.currentTime - target) > 0.35) {
+              bg.currentTime = target;
+            }
+          })
+          .catch(() => {
+            // Browser blocked autoplay before user interaction; interaction fallback will resume
+          });
+      }
+    } catch {
+      // ignore ambient playback errors
+    }
+  }, [hasOtherAudioPlaying, pauseAmbientAudio]);
+
   const pauseAllMedia = useCallback(() => {
+    pauseAmbientAudio();
     for (const v of videoRefs.current) {
       if (v) {
         try {
@@ -115,12 +209,13 @@ export default function App() {
         // ignore audio pause errors
       }
     }
-  }, []);
+  }, [pauseAmbientAudio]);
 
   const endIntro = useCallback(() => {
     if (introDoneRef.current) return;
     introDoneRef.current = true;
     pauseAllMedia();
+    screenRef.current = 'profiles';
     setScreen('profiles');
   }, [pauseAllMedia]);
 
@@ -159,6 +254,7 @@ export default function App() {
 
   const closeCredits = useCallback(() => {
     pauseAllMedia();
+    screenRef.current = 'profiles';
     setScreen('profiles');
   }, [pauseAllMedia]);
 
@@ -273,6 +369,7 @@ export default function App() {
 
   const handlePlay = () => {
     introDoneRef.current = false;
+    screenRef.current = 'intro';
     setScreen('intro');
     playVideoStep(0);
 
@@ -304,6 +401,27 @@ export default function App() {
               audio.currentTime = FLASHBACK_SONG_START_SEC;
             }
             audio.muted = false;
+          }
+        })
+        .catch(() => {});
+    }
+
+    const bgAudio = bgAudioRef.current;
+    if (bgAudio && !bgUnlockedRef.current) {
+      bgAudio.muted = true;
+      bgAudio
+        .play()
+        .then(() => {
+          bgUnlockedRef.current = true;
+          if (!isAmbientScreen(screenRef.current)) {
+            bgAudio.pause();
+            if (bgAudio.readyState >= 1) {
+              bgAudio.currentTime = bgSavedTimeRef.current;
+            }
+            bgAudio.muted = false;
+            bgAudio.volume = AMBIENT_SONG_VOLUME;
+          } else {
+            syncAmbientAudio();
           }
         })
         .catch(() => {});
@@ -404,6 +522,30 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [lightbox, selectedProfile]);
+
+  useEffect(() => {
+    syncAmbientAudio();
+  }, [screen, syncAmbientAudio]);
+
+  useEffect(() => {
+    if (!isAmbientScreen(screen)) return;
+
+    const resumeOnInteraction = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('#playBtn')) return;
+      const bg = bgAudioRef.current;
+      if (bg && bg.paused) {
+        syncAmbientAudio();
+      }
+    };
+
+    window.addEventListener('pointerdown', resumeOnInteraction, { passive: true });
+    window.addEventListener('keydown', resumeOnInteraction);
+    return () => {
+      window.removeEventListener('pointerdown', resumeOnInteraction);
+      window.removeEventListener('keydown', resumeOnInteraction);
+    };
+  }, [screen, syncAmbientAudio]);
 
   useEffect(() => {
     return () => {
@@ -603,6 +745,13 @@ export default function App() {
           onNext={openCredits}
         />
       )}
+      {screen === 'prof5' && (
+        <SumitraProfile
+          active
+          onOpenLightbox={(src, alt, rotateDeg) => setLightbox({ src, alt, rotateDeg })}
+          onNext={openCredits}
+        />
+      )}
 
       <audio
         ref={creditsAudioRef}
@@ -612,6 +761,7 @@ export default function App() {
           screen === 'prof2' ||
           screen === 'prof3' ||
           screen === 'prof4' ||
+          screen === 'prof5' ||
           screen === 'credits'
             ? 'auto'
             : 'none'
@@ -624,13 +774,42 @@ export default function App() {
         }}
       />
 
+      <audio
+        ref={bgAudioRef}
+        src={AMBIENT_SONG_SRC}
+        loop
+        preload="auto"
+        onLoadedMetadata={(e) => {
+          const audio = e.currentTarget;
+          audio.volume = AMBIENT_SONG_VOLUME;
+          const saved = bgSavedTimeRef.current;
+          if (saved > 0 && Math.abs(audio.currentTime - saved) > 0.25) {
+            audio.currentTime = saved;
+          }
+        }}
+        onCanPlay={() => {
+          const bg = bgAudioRef.current;
+          if (bg && bg.paused && isAmbientScreen(screenRef.current) && !hasOtherAudioPlaying()) {
+            syncAmbientAudio();
+          }
+        }}
+        onTimeUpdate={(e) => {
+          const audio = e.currentTarget;
+          if (!audio.paused && !audio.muted && isAmbientScreen(screenRef.current)) {
+            bgSavedTimeRef.current = audio.currentTime;
+          }
+        }}
+      />
+
       <MovieCredits
         active={screen === 'credits'}
         preload={
+          screen === 'profiles' ||
           screen === 'prof' ||
           screen === 'prof2' ||
           screen === 'prof3' ||
-          screen === 'prof4'
+          screen === 'prof4' ||
+          screen === 'prof5'
         }
         photos={ALL_CREDIT_PHOTOS}
         audioRef={creditsAudioRef}

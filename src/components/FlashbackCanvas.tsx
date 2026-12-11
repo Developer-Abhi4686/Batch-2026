@@ -4,7 +4,7 @@ import { bakeRotatedCanvas, startOrderedPhotoQueue } from '../utils/canvasPhoto'
 export interface FlashbackPhoto {
   src: string;
   alt: string;
-  rotateDeg?: 90 | -90;
+  rotateDeg?: 90 | -90 | 180;
 }
 
 interface FlashbackCanvasProps {
@@ -88,8 +88,11 @@ export function FlashbackCanvas({
     let lastDrawnW = 0;
     let lastDrawnH = 0;
     let lastWholeSec = -1;
+    let lastSwitchAt: number | null = null;
+    let nextOrderedIdx = 0;
     let completed = false;
     const startedAt = performance.now();
+    const frameMs = Math.max(40, frameSec * 1000);
 
     const syncCanvasSize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -101,41 +104,32 @@ export function FlashbackCanvas({
       }
     };
 
-    const pickReadyFrame = (
-      targetIdx: number
-    ): { frame: CachedBitmap; slotKey: number } | null => {
-      const direct = cacheRef.current[targetIdx];
-      if (direct) {
-        return { frame: direct, slotKey: targetIdx };
+    const pickNextReadySlot = (): { frame: CachedBitmap; slotKey: number } | null => {
+      const total = photos.length;
+      if (total === 0) return null;
+
+      const readyCount = loadedIndicesRef.current.length;
+      if (readyCount === 0) return null;
+
+      for (let offset = 0; offset < total; offset++) {
+        const candidate = (nextOrderedIdx + offset) % total;
+        const frame = cacheRef.current[candidate];
+        if (!frame) continue;
+        if (readyCount > 1 && candidate === lastDrawnSlot) continue;
+        return { frame, slotKey: candidate };
       }
-      const loaded = loadedIndicesRef.current;
-      if (loaded.length === 0) return null;
-      const fallbackIdx = loaded[targetIdx % loaded.length];
+
+      // Fallback when only 1 photo is decoded so far
+      const fallbackIdx = loadedIndicesRef.current[0];
       const fallback = cacheRef.current[fallbackIdx];
       return fallback ? { frame: fallback, slotKey: fallbackIdx } : null;
     };
 
-    const drawIndex = (idx: number) => {
+    const drawFrame = (frame: CachedBitmap, slotKey: number) => {
       syncCanvasSize();
       const cw = canvas.width;
       const ch = canvas.height;
 
-      const picked = pickReadyFrame(idx);
-      if (!picked) {
-        if (lastDrawnW !== cw || lastDrawnH !== ch) {
-          ctx.fillStyle = '#0f0d0a';
-          ctx.fillRect(0, 0, cw, ch);
-          lastDrawnW = cw;
-          lastDrawnH = ch;
-        }
-        return;
-      }
-
-      if (picked.slotKey === lastDrawnSlot && cw === lastDrawnW && ch === lastDrawnH) {
-        return;
-      }
-
-      const { frame, slotKey } = picked;
       const sw = frame instanceof HTMLCanvasElement ? frame.width : frame.naturalWidth;
       const sh = frame instanceof HTMLCanvasElement ? frame.height : frame.naturalHeight;
       if (!sw || !sh) return;
@@ -159,10 +153,21 @@ export function FlashbackCanvas({
       lastDrawnH = ch;
     };
 
+    const ensureBackground = () => {
+      syncCanvasSize();
+      const cw = canvas.width;
+      const ch = canvas.height;
+      if (lastDrawnW !== cw || lastDrawnH !== ch) {
+        ctx.fillStyle = '#0f0d0a';
+        ctx.fillRect(0, 0, cw, ch);
+        lastDrawnW = cw;
+        lastDrawnH = ch;
+      }
+    };
+
     const tick = (now: number) => {
       if (completed) return;
 
-      // Keep frame progression strictly monotonic so audio buffering never freezes photos
       const elapsedSec = (now - startedAt) / 1000;
 
       if (elapsedSec >= durationSec) {
@@ -183,15 +188,37 @@ export function FlashbackCanvas({
         onSecondChangeRef.current(wholeSec);
       }
 
-      if (photos.length > 0) {
-        const idx = Math.floor(Math.max(0, elapsedSec) / frameSec) % photos.length;
-        drawIndex(idx);
+      if (lastSwitchAt === null) {
+        const first = pickNextReadySlot();
+        if (first) {
+          drawFrame(first.frame, first.slotKey);
+          nextOrderedIdx = (first.slotKey + 1) % photos.length;
+          lastSwitchAt = now;
+        } else {
+          ensureBackground();
+        }
+      } else if (now - lastSwitchAt >= frameMs) {
+        const next = pickNextReadySlot();
+        if (next) {
+          if (next.slotKey !== lastDrawnSlot) {
+            drawFrame(next.frame, next.slotKey);
+          }
+          nextOrderedIdx = (next.slotKey + 1) % photos.length;
+        }
+        // Keep exact uniform frame cadence without catching up multiple skipped frames
+        lastSwitchAt = now - lastSwitchAt >= frameMs * 2 ? now : lastSwitchAt + frameMs;
       }
 
       rafId = window.requestAnimationFrame(tick);
     };
 
-    drawIndex(0);
+    ensureBackground();
+    const initial = pickNextReadySlot();
+    if (initial) {
+      drawFrame(initial.frame, initial.slotKey);
+      nextOrderedIdx = (initial.slotKey + 1) % photos.length;
+      lastSwitchAt = startedAt;
+    }
     rafId = window.requestAnimationFrame(tick);
 
     return () => {

@@ -1,5 +1,5 @@
-export type ProfileId = 'pPrerna' | 'pPrakrati' | 'pKalp' | 'pYashita';
-export type ProfileScreenId = 'prof' | 'prof2' | 'prof3' | 'prof4';
+export type ProfileId = 'pPrerna' | 'pPrakrati' | 'pKalp' | 'pYashita' | 'pSumitra';
+export type ProfileScreenId = 'prof' | 'prof2' | 'prof3' | 'prof4' | 'prof5';
 export type ScreenId = 'start' | 'intro' | 'profiles' | 'credits' | ProfileScreenId;
 
 export interface ProfileMeta {
@@ -62,6 +62,18 @@ export const PROFILES: ProfileMeta[] = [
     rotationClass: 'r-1-5',
     inputMode: 'text',
     imgPositionClass: 'img-rot-n90',
+  },
+  {
+    id: 'pSumitra',
+    name: 'Sumitra didiiiii',
+    hash: 'db5d257cb36b0212421eb1b736375ca4b8263eb0d2334b17480dd6be3501d0d0',
+    len: 11,
+    screen: 'prof5',
+    avatar: '/assets/aistudio/Snapchat-649478981_-_Sumitra_Bhadouriya_66e85174.jpeg',
+    alt: 'Sumitra',
+    rotationClass: 'r-n2',
+    inputMode: 'text',
+    imgPositionClass: 'obj-22',
   },
 ];
 

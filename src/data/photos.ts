@@ -1,7 +1,7 @@
 export interface MemoryPhoto {
   src: string;
   alt: string;
-  rotateDeg?: 90 | -90;
+  rotateDeg?: 90 | -90 | 180;
 }
 
 export const FLASHBACK_PHOTOS: MemoryPhoto[] = [
@@ -99,4 +99,74 @@ export const ALL_CREDIT_PHOTOS: MemoryPhoto[] = [
   { src: '/media/k3.webp', alt: 'Mirror, mirror' },
   { src: '/media/k4.webp', alt: 'Three friends on a bench' },
   { src: '/media/k5.webp', alt: 'The whole gang' },
+  {
+    src: '/assets/aistudio/Snapchat-649478981_-_Sumitra_Bhadouriya_66e85174.jpeg',
+    alt: 'Sumitra smiling in her school uniform',
+  },
+  {
+    src: '/assets/aistudio/IMG_20250711_170118_423_-_Sumitra_Bhadouriya_bbefa7d3.jpeg',
+    alt: 'Sumitra childhood school photo',
+  },
+  {
+    src: '/assets/aistudio/IMG_3513_-_Sumitra_Bhadouriya_c1647510.jpeg',
+    alt: 'Sumitra with school uniform sash',
+  },
+  {
+    src: '/assets/aistudio/IMG-20251114-WA0014_-_Sumitra_Bhadouriya_13f727f4.jpeg',
+    alt: 'Children’s Day certificate presentation',
+  },
+  {
+    src: '/assets/aistudio/a826f58d-8fdd-42bf-b269-f794f9e9a069_-_Sumitra_Bhadouriya_803067f2.jpeg',
+    alt: 'Corridor rangoli group photo with teachers',
+  },
+  {
+    src: '/assets/aistudio/IMG_3514_-_Sumitra_Bhadouriya_6092315d.jpeg',
+    alt: 'House t-shirts collage',
+  },
+  {
+    src: '/assets/aistudio/Snapchat-1283126138_-_Sumitra_Bhadouriya_24a6fe51.jpeg',
+    alt: 'Girls smiling together in school uniform',
+    rotateDeg: -90,
+  },
+  {
+    src: '/assets/aistudio/IMG_3488_-_Sumitra_Bhadouriya_e49aa4e7.jpeg',
+    alt: 'Friends gathered under the school tree',
+  },
+  {
+    src: '/assets/aistudio/Snapchat-262317903_-_Sumitra_Bhadouriya_0c0a6c22.jpeg',
+    alt: 'Celebration in traditional attire',
+    rotateDeg: 90,
+  },
+  {
+    src: '/assets/aistudio/6f7af503-b7ef-4ca6-a669-b69830f16b2d_-_Sumitra_Bhadouriya_f5c1e57a.jpeg',
+    alt: 'Mirror selfie together',
+  },
+  {
+    src: '/assets/aistudio/IMG_2197_-_Sumitra_Bhadouriya_851f6df6.jpeg',
+    alt: 'Couch selfie together',
+  },
+  {
+    src: '/assets/aistudio/IMG_2389_-_Sumitra_Bhadouriya_a59b22bf.jpeg',
+    alt: 'Friends making peace signs indoors',
+  },
+  {
+    src: '/assets/aistudio/IMG_1785_-_Sumitra_Bhadouriya_097f22a3.jpeg',
+    alt: 'Night bus selfie',
+  },
+  {
+    src: '/assets/aistudio/340762b7-32b5-493b-ad42-5ba509b07640_-_Sumitra_Bhadouriya_43841e6d.jpeg',
+    alt: 'Standing by the waterfall rocks',
+  },
+  {
+    src: '/assets/aistudio/IMG_3489_-_Sumitra_Bhadouriya_7a0cc749.jpeg',
+    alt: 'Friends by flowering greenery',
+  },
+  {
+    src: '/assets/aistudio/IMG_6524_-_Sumitra_Bhadouriya_5368ebc2.jpeg',
+    alt: 'Friends in the sunlit tea garden',
+  },
+  {
+    src: '/assets/aistudio/IMG_6444_-_Sumitra_Bhadouriya_8738f657.jpeg',
+    alt: 'Batch photo outside the stone church',
+  },
 ];
